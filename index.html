@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#071017">
+  <title>Ghostroute</title>
+  <meta name="description" content="A network interception game. Deploy malware listeners across a 6×6 relay grid and recover every packet of a moving message.">
+  <meta name="claude:viewport-fit-sides" content="cover">
+  <meta name="claude:search" content="Ghostroute is a playable network interception game. Place four probability-based malware listeners on a six by six relay grid, then watch packets route toward a sink across one to five transmissions. Recover every unique packet to decrypt the message; overloaded relay nodes go offline for a copy. It looks like a signal-intelligence console with a live packet map, listener cards, route forecast, and transmission log.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="src/styles.css">
+</head>
+<body>
+  <div class="page-noise" aria-hidden="true"></div>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 40 40" role="img">
+            <path d="M5 28.5 20 5l15 23.5" fill="none" stroke="currentColor" stroke-width="1.4"/>
+            <path d="M11 28.5 20 15l9 13.5" fill="none" stroke="currentColor" stroke-width="1.4" opacity=".55"/>
+            <path d="M3 32h34M8 36h24" stroke="currentColor" stroke-width="1.4" opacity=".45"/>
+            <circle cx="20" cy="24" r="3.25" fill="currentColor"/>
+          </svg>
+        </span>
+        <div class="brand-copy">
+          <span class="wordmark">GHOST<span>//</span>ROUTE</span>
+          <span class="tagline">PASSIVE INTERCEPT CONSOLE</span>
+        </div>
+      </div>
+
+      <div class="topbar-meta" aria-label="System status">
+        <span class="live-indicator"><i></i>NET/LIVE</span>
+        <span class="op-stamp" id="opStamp">OP-000</span>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="difficulty-switch" role="group" aria-label="Transmission difficulty">
+          <button type="button" data-difficulty="easy" title="Five transmissions">
+            <span>EASY</span><b>5</b>
+          </button>
+          <button type="button" data-difficulty="standard" title="Three transmissions" aria-pressed="true">
+            <span>STD</span><b>3</b>
+          </button>
+          <button type="button" data-difficulty="hard" title="One transmission">
+            <span>HARD</span><b>1</b>
+          </button>
+        </div>
+        <button type="button" class="icon-button" id="helpBtn" aria-label="How to play">?</button>
+        <button type="button" class="button button-quiet new-net" id="newBtn">NEW NET</button>
+      </div>
+    </header>
+
+    <main class="console">
+      <aside class="panel mission-panel">
+        <div class="panel-kicker"><span>ACTIVE OPERATION</span><span id="opId">OP-000</span></div>
+        <h1 id="operationName">GLASS CATHEDRAL</h1>
+        <p class="mission-brief" id="briefText"></p>
+
+        <div class="mission-metrics">
+          <div class="metric">
+            <span>SOURCE</span>
+            <strong id="sourceLabel">A1</strong>
+          </div>
+          <div class="metric">
+            <span>SINK</span>
+            <strong class="sink-value" id="sinkLabel">F6</strong>
+          </div>
+          <div class="metric">
+            <span>MESSAGE</span>
+            <strong id="packetTotal">00<small> PKT</small></strong>
+          </div>
+          <div class="metric">
+            <span>COPIES</span>
+            <strong id="copiesTotal">03</strong>
+          </div>
+        </div>
+
+        <div class="payload-block">
+          <div class="payload-label">
+            <span>PACKET RECOVERY</span>
+            <b id="progressCount">0 / 0</b>
+          </div>
+          <div class="progress-track" role="progressbar" aria-label="Packets recovered" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-valuetext="0 of 0 packets recovered" id="progressBar">
+            <div class="progress-fill" id="progressFill"></div>
+          </div>
+          <div class="packet-strip" id="packetStrip" aria-hidden="true"></div>
+        </div>
+      </aside>
+
+      <section class="board-column" aria-label="Network board">
+        <div class="board-topline">
+          <div class="run-state">
+            <span class="eyebrow" id="stateEyebrow">SETUP PHASE</span>
+            <strong id="stateTitle">Deploy your taps</strong>
+          </div>
+          <div class="copy-meter">
+            <span>TRANSMISSION</span>
+            <strong id="copyCounter">— / 3</strong>
+          </div>
+          <div class="board-actions">
+            <button type="button" class="button button-quiet" id="forecastBtn" aria-pressed="false">FORECAST</button>
+            <button type="button" class="button button-quiet" id="skipBtn" hidden>SKIP COPY</button>
+          </div>
+        </div>
+
+        <div class="board-shell">
+          <div class="board-frame" id="boardFrame">
+            <div class="board-grid" id="board" role="group" aria-label="6 by 6 relay grid"></div>
+            <canvas id="packetCanvas" aria-hidden="true"></canvas>
+            <div class="board-vignette" aria-hidden="true"></div>
+            <div class="board-reticle" aria-hidden="true"></div>
+          </div>
+        </div>
+
+        <div class="board-caption">
+          <div class="legend" aria-label="Map legend">
+            <span><i class="legend-source"></i>Source</span>
+            <span><i class="legend-sink"></i>Sink</span>
+            <span><i class="legend-listener"></i>Listener</span>
+            <span><i class="legend-offline"></i>Offline</span>
+          </div>
+          <p class="board-hint" id="boardHint">Top-right number is capacity per copy. Routes favor cells nearer the sink.</p>
+        </div>
+      </section>
+
+      <aside class="right-rail">
+        <section class="panel signal-panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-kicker">TRAFFIC FORECAST</div>
+              <h2>Route density</h2>
+            </div>
+            <span class="chip" id="forecastState">IDLE</span>
+          </div>
+          <p class="microcopy" id="forecastCopy">Sweep the grid to estimate where packets gather. Forecast routes are approximate.</p>
+          <div class="forecast-list" id="forecastList">
+            <div class="forecast-empty">NO SWEEP ON FILE</div>
+          </div>
+        </section>
+
+        <section class="panel log-panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-kicker">UPLINK LOG</div>
+              <h2>Live trace</h2>
+            </div>
+            <span class="live-dot" id="logDot" aria-label="Awaiting signal"></span>
+          </div>
+          <ol class="log-list" id="logList" aria-live="polite"></ol>
+        </section>
+      </aside>
+
+      <aside class="panel deck-panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-kicker">MALWARE DECK</div>
+            <h2>Deploy listeners</h2>
+          </div>
+          <span class="chip" id="deployCount">0 / 4</span>
+        </div>
+        <div class="listener-grid" id="cards"></div>
+        <p class="deck-hint" id="deckHint">Select a card, then choose a node. Tap a placed listener to recall it.</p>
+        <div class="mission-actions">
+          <button type="button" class="button button-primary" id="sendBtn" disabled>
+            <span id="sendLabel">INITIATE TRANSFER</span><span class="button-arrow" aria-hidden="true">→</span>
+          </button>
+          <button type="button" class="text-button" id="clearBtn">CLEAR GRID</button>
+        </div>
+      </aside>
+    </main>
+
+    <footer class="footer">
+      <span>PASSIVE TAP PROTOCOL / v0.1</span>
+      <span id="footerSeed">NET 000000</span>
+      <span>NO ACTIVE COUNTERMEASURES</span>
+    </footer>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <div class="modal" id="resultOverlay" hidden>
+    <div class="modal-scrim" data-close-modal="result"></div>
+    <section class="modal-card result-card" role="dialog" aria-modal="true" aria-labelledby="resultTitle">
+      <div class="result-topline">
+        <span>TRANSMISSION COMPLETE</span>
+        <span id="resultOp">OP-000</span>
+      </div>
+      <div class="result-hero">
+        <div class="grade-ring" id="gradeRing">
+          <span id="gradeValue">B</span>
+          <small>RATING</small>
+        </div>
+        <div class="result-heading">
+          <h2 id="resultTitle">Message fragmented.</h2>
+          <p id="resultSubtitle"></p>
+        </div>
+      </div>
+      <div class="result-stats" id="resultStats"></div>
+      <div class="result-payload">
+        <div class="payload-label"><span>RECOVERED PAYLOAD</span><b id="resultFraction">0 / 0</b></div>
+        <div class="packet-strip result-strip" id="resultStrip" aria-hidden="true"></div>
+        <p class="payload-verdict" id="payloadVerdict"></p>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="button button-primary" id="replayBtn">NEW OPERATION</button>
+        <button type="button" class="button button-quiet" id="reviewBtn">REVIEW BOARD</button>
+      </div>
+    </section>
+  </div>
+
+  <div class="modal" id="helpOverlay" hidden>
+    <div class="modal-scrim" data-close-modal="help"></div>
+    <section class="modal-card help-card" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+      <div class="result-topline">
+        <span>FIELD MANUAL / 01</span>
+        <button type="button" class="modal-close" id="helpClose" aria-label="Close field manual">×</button>
+      </div>
+      <h2 id="helpTitle">Intercept the courier.</h2>
+      <p class="help-lede">The source splits a message into 10–30 packets and sends it across a 6×6 relay grid. You get four malware listeners and up to five chances to catch every packet.</p>
+      <ol class="help-steps">
+        <li>
+          <span class="step-number">01</span>
+          <div><strong>Deploy four listeners</strong><p>Pick a card, then place it on any node except the source or sink. One listener per node. You can recall a listener until the transfer begins.</p></div>
+        </li>
+        <li>
+          <span class="step-number">02</span>
+          <div><strong>Read the routes</strong><p>Every packet picks an online neighbor at random, with a strong bias toward nodes closer to the sink. Packets do not share a fixed path.</p></div>
+        </li>
+        <li>
+          <span class="step-number">03</span>
+          <div><strong>Roll for interception</strong><p>When a packet reaches a node with an active listener, that listener rolls its listed chance to catch it. A packet only counts once, even if it is caught repeatedly across copies.</p></div>
+        </li>
+        <li>
+          <span class="step-number">04</span>
+          <div><strong>Watch node load</strong><p>Each node can route its capacity during a copy. If it exceeds capacity, it goes offline for the following copy. Offline nodes route nothing and catch nothing.</p></div>
+        </li>
+      </ol>
+      <p class="help-footnote">Easy sends the message five times. Standard sends it three. Hard sends it once. Recover every unique packet to reconstruct the message.</p>
+      <div class="modal-actions">
+        <button type="button" class="button button-primary" id="helpDone">UNDERSTOOD</button>
+      </div>
+    </section>
+  </div>
+
+  <script type="module" src="src/game.js"></script>
+</body>
+</html>
