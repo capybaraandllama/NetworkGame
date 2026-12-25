@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#071017">
   <title>Ghostroute</title>
-  <meta name="description" content="A network interception game. Deploy malware listeners across a 6×6 relay grid and recover every packet of a moving message.">
+  <meta name="description" content="A network interception game. Deploy malware listeners across a 6×6 relay graph and recover every packet of a moving message.">
   <meta name="claude:viewport-fit-sides" content="cover">
-  <meta name="claude:search" content="Ghostroute is a playable network interception game. Place four probability-based malware listeners on a six by six relay grid, then watch packets route toward a sink across one to five transmissions. Recover every unique packet to decrypt the message; overloaded relay nodes go offline for a copy. It looks like a signal-intelligence console with a live packet map, listener cards, route forecast, and transmission log.">
+  <meta name="claude:search" content="Ghostroute is a playable network interception game. Place four probability-based malware listeners on a six by six relay graph whose nodes link to three to seven others, then watch packets route toward a sink across one to five transmissions. The map can be viewed as a floating force-directed graph or a grid, with a visible how-to-play field manual. Recover every unique packet to decrypt the message; overloaded relay nodes go offline for a copy. It looks like a signal-intelligence console with a live packet map, listener cards, route forecast, and transmission log.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -102,6 +102,10 @@
             <strong id="copyCounter">— / 3</strong>
           </div>
           <div class="board-actions">
+            <div class="view-switch" role="group" aria-label="Board layout">
+              <button type="button" data-view="grid" title="Grid layout">GRID</button>
+              <button type="button" data-view="float" title="Floating graph layout" aria-pressed="true">FLOAT</button>
+            </div>
             <button type="button" class="button button-quiet" id="forecastBtn" aria-pressed="false">FORECAST</button>
             <button type="button" class="button button-quiet" id="skipBtn" hidden>SKIP COPY</button>
           </div>
@@ -109,7 +113,8 @@
 
         <div class="board-shell">
           <div class="board-frame" id="boardFrame">
-            <div class="board-grid" id="board" role="group" aria-label="6 by 6 relay grid"></div>
+            <div class="board-grid" id="board" role="group" aria-label="6 by 6 relay graph"></div>
+            <canvas id="edgeCanvas" aria-hidden="true"></canvas>
             <canvas id="packetCanvas" aria-hidden="true"></canvas>
             <div class="board-vignette" aria-hidden="true"></div>
             <div class="board-reticle" aria-hidden="true"></div>
@@ -120,10 +125,11 @@
           <div class="legend" aria-label="Map legend">
             <span><i class="legend-source"></i>Source</span>
             <span><i class="legend-sink"></i>Sink</span>
+            <span><i class="legend-link"></i>3–7 links</span>
             <span><i class="legend-listener"></i>Listener</span>
             <span><i class="legend-offline"></i>Offline</span>
           </div>
-          <p class="board-hint" id="boardHint">Top-right number is capacity per copy. Routes favor cells nearer the sink.</p>
+          <p class="board-hint" id="boardHint">Relays link to 3–7 nodes. Top-right is capacity per copy; routes favor relays nearer the sink.</p>
         </div>
       </section>
 
@@ -136,7 +142,7 @@
             </div>
             <span class="chip" id="forecastState">IDLE</span>
           </div>
-          <p class="microcopy" id="forecastCopy">Sweep the grid to estimate where packets gather. Forecast routes are approximate.</p>
+          <p class="microcopy" id="forecastCopy">Sweep the relay graph to estimate where packets gather. Forecast routes are approximate.</p>
           <div class="forecast-list" id="forecastList">
             <div class="forecast-empty">NO SWEEP ON FILE</div>
           </div>
@@ -151,6 +157,23 @@
             <span class="live-dot" id="logDot" aria-label="Awaiting signal"></span>
           </div>
           <ol class="log-list" id="logList" aria-live="polite"></ol>
+        </section>
+
+        <section class="panel manual-panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-kicker">FIELD MANUAL</div>
+              <h2>How to play</h2>
+            </div>
+            <button type="button" class="text-button" id="manualBtn">FULL BRIEF</button>
+          </div>
+          <ol class="quick-steps">
+            <li><span>01</span><p><strong>Place four taps.</strong> Pick a listener card, then a relay. The source and sink cannot host malware.</p></li>
+            <li><span>02</span><p><strong>Follow the links.</strong> Packets hop across the relay graph, biased toward nodes closer to the sink.</p></li>
+            <li><span>03</span><p><strong>Roll for a catch.</strong> Each packet reaching a listener rolls that card’s chance. Duplicate catches do not count.</p></li>
+            <li><span>04</span><p><strong>Recover the message.</strong> Start the transfer and catch every unique packet. Overloaded relays go offline for one copy.</p></li>
+          </ol>
+          <p class="manual-note">Forecast reveals busy relays. GRID / FLOAT changes the map view. Hover or tap a relay to trace its links.</p>
         </section>
       </aside>
 
@@ -220,7 +243,7 @@
         <button type="button" class="modal-close" id="helpClose" aria-label="Close field manual">×</button>
       </div>
       <h2 id="helpTitle">Intercept the courier.</h2>
-      <p class="help-lede">The source splits a message into 10–30 packets and sends it across a 6×6 relay grid. You get four malware listeners and up to five chances to catch every packet.</p>
+      <p class="help-lede">The source splits a message into 10–30 packets and sends it across a 6×6 relay graph. Every node links to 3–7 others. You get four malware listeners and up to five chances to catch every packet.</p>
       <ol class="help-steps">
         <li>
           <span class="step-number">01</span>
@@ -228,7 +251,7 @@
         </li>
         <li>
           <span class="step-number">02</span>
-          <div><strong>Read the routes</strong><p>Every packet picks an online neighbor at random, with a strong bias toward nodes closer to the sink. Packets do not share a fixed path.</p></div>
+          <div><strong>Read the routes</strong><p>Every packet picks a connected online relay at random, with a strong bias toward nodes closer to the sink. Packets do not share a fixed path.</p></div>
         </li>
         <li>
           <span class="step-number">03</span>

@@ -58,6 +58,10 @@ function mulberry32(seed) {
   };
 }
 
+export function seededRandom(seed) {
+  return mulberry32(seed);
+}
+
 function randInt(rng, min, max) {
   return min + Math.floor(rng() * (max - min + 1));
 }
@@ -98,12 +102,6 @@ export function nodeLabel(index, size = GRID_SIZE) {
   return `${String.fromCharCode(65 + col)}${row + 1}`;
 }
 
-export function manhattan(a, b, size = GRID_SIZE) {
-  const aa = indexToRC(a, size);
-  const bb = indexToRC(b, size);
-  return Math.abs(aa.row - bb.row) + Math.abs(aa.col - bb.col);
-}
-
 export function buildNeighbors(size = GRID_SIZE) {
   return Array.from({ length: size * size }, (_, index) => {
     const { row, col } = indexToRC(index, size);
@@ -114,6 +112,93 @@ export function buildNeighbors(size = GRID_SIZE) {
     if (col < size - 1) neighbors.push(rcToIndex(row, col + 1, size));
     return neighbors;
   });
+}
+
+export function generateRelayGraph(rng, size = GRID_SIZE) {
+  const count = size * size;
+  const neighbors = Array.from({ length: count }, () => []);
+  const edges = [];
+  const edgeKeys = new Set();
+
+  function edgeKey(a, b) {
+    return a < b ? `${a}:${b}` : `${b}:${a}`;
+  }
+
+  function addEdge(a, b, kind = "link") {
+    if (a === b) return false;
+    if (neighbors[a].length >= 7 || neighbors[b].length >= 7) return false;
+    const key = edgeKey(a, b);
+    if (edgeKeys.has(key)) return false;
+    edgeKeys.add(key);
+    edges.push({ a, b, kind });
+    neighbors[a].push(b);
+    neighbors[b].push(a);
+    return true;
+  }
+
+  // The spatial grid is the backbone, so the network always starts connected.
+  for (let row = 0; row < size; row += 1) {
+    for (let col = 0; col < size; col += 1) {
+      const index = rcToIndex(row, col, size);
+      if (col < size - 1) addEdge(index, index + 1, "grid");
+      if (row < size - 1) addEdge(index, index + size, "grid");
+    }
+  }
+
+  // Every relay gets a third link. Corners hold the only 2-degree nodes after
+  // the grid pass, but the repair can also help any unusually sparse node.
+  const candidates = [];
+  for (let a = 0; a < count; a += 1) {
+    for (let b = a + 1; b < count; b += 1) {
+      if (!edgeKeys.has(edgeKey(a, b))) candidates.push([a, b]);
+    }
+  }
+  const shuffledCandidates = shuffle(rng, candidates);
+  let cursor = 0;
+
+  for (let node = 0; node < count; node += 1) {
+    if (neighbors[node].length >= 3) continue;
+    for (let i = 0; i < shuffledCandidates.length; i += 1) {
+      const [a, b] = shuffledCandidates[i];
+      if (a !== node && b !== node) continue;
+      if (neighbors[a].length >= 7 || neighbors[b].length >= 7) continue;
+      if (!edgeKeys.has(edgeKey(a, b))) {
+        addEdge(a, b, "link");
+        break;
+      }
+    }
+  }
+
+  // Add a handful of relay links above the 3-degree floor. This produces the
+  // requested 3–7 connections per node without flattening the graph into a
+  // near-complete mesh.
+  const extraBudget = randInt(rng, 14, 22);
+  let extraAdded = 0;
+  let attempts = 0;
+  while (extraAdded < extraBudget && attempts < candidates.length * 3) {
+    attempts += 1;
+    const [a, b] = candidates[Math.floor(rng() * candidates.length)];
+    if (neighbors[a].length >= 7 || neighbors[b].length >= 7) continue;
+    if (edgeKeys.has(edgeKey(a, b))) continue;
+    if (addEdge(a, b, "link")) extraAdded += 1;
+  }
+
+  // Repair any node left below the minimum by the random draw.
+  for (let node = 0; node < count; node += 1) {
+    if (neighbors[node].length >= 3) continue;
+    for (let i = 0; i < shuffledCandidates.length; i += 1) {
+      const [a, b] = shuffledCandidates[i];
+      if (a !== node && b !== node) continue;
+      if (neighbors[a].length >= 7 || neighbors[b].length >= 7) continue;
+      if (!edgeKeys.has(edgeKey(a, b))) {
+        addEdge(a, b, "link");
+        break;
+      }
+    }
+  }
+
+  for (const list of neighbors) list.sort((a, b) => a - b);
+  return { neighbors, edges };
 }
 
 export function bfsDistances(sink, online, neighbors = buildNeighbors()) {
@@ -180,7 +265,7 @@ export function routePacket(rng, source, sink, online, neighbors = buildNeighbor
   return path;
 }
 
-function chooseEndpoints(rng, size) {
+function chooseEndpoints(rng, size, neighbors) {
   const border = [];
   for (let row = 0; row < size; row += 1) {
     for (let col = 0; col < size; col += 1) {
@@ -190,12 +275,26 @@ function chooseEndpoints(rng, size) {
     }
   }
 
-  const source = pick(rng, border);
-  const sinkPool = border.filter((candidate) => {
-    const distance = manhattan(source, candidate, size);
-    return candidate !== source && distance >= 6;
-  });
-  const sink = pick(rng, sinkPool.length ? sinkPool : border.filter((cell) => cell !== source));
+  const online = Array.from({ length: size * size }, () => true);
+  const shuffledBorder = shuffle(rng, border);
+
+  // Prefer a source/sink pair that is meaningfully far apart in the relay
+  // graph, not just on opposite edges. Otherwise a random chord can turn the
+  // whole operation into a one-hop courier run.
+  for (const minDistance of [5, 4, 3, 2]) {
+    for (const source of shuffledBorder) {
+      const distances = bfsDistances(source, online, neighbors);
+      const sinkPool = border.filter(
+        (candidate) => candidate !== source && distances[candidate] >= minDistance,
+      );
+      if (sinkPool.length) {
+        return { source, sink: pick(rng, sinkPool) };
+      }
+    }
+  }
+
+  const source = shuffledBorder[0];
+  const sink = shuffledBorder.find((candidate) => candidate !== source) ?? (source + 1) % (size * size);
   return { source, sink };
 }
 
@@ -232,10 +331,12 @@ export class Mission {
       "A packet is recovered once. Duplicate intercepts do not help.",
     ][randInt(this.rng, 0, 2)];
 
-    const { source, sink } = chooseEndpoints(this.rng, this.size);
+    const graph = generateRelayGraph(this.rng, this.size);
+    this.neighbors = graph.neighbors;
+    this.edges = graph.edges;
+    const { source, sink } = chooseEndpoints(this.rng, this.size, this.neighbors);
     this.source = source;
     this.sink = sink;
-    this.neighbors = buildNeighbors(this.size);
     this.totalPackets = randInt(this.rng, 10, 30);
     this.payload = Array.from({ length: this.totalPackets }, () =>
       randInt(this.rng, 0, 255).toString(16).padStart(2, "0").toUpperCase(),

@@ -3,6 +3,7 @@ import {
   HOP_MS,
   createMission,
   indexToRC,
+  seededRandom,
 } from "./logic.js";
 
 const $ = (id) => document.getElementById(id);
@@ -22,11 +23,13 @@ const dom = {
   board: $("board"),
   boardFrame: $("boardFrame"),
   canvas: $("packetCanvas"),
+  edgeCanvas: $("edgeCanvas"),
   stateEyebrow: $("stateEyebrow"),
   stateTitle: $("stateTitle"),
   copyCounter: $("copyCounter"),
   forecastBtn: $("forecastBtn"),
   skipBtn: $("skipBtn"),
+  viewSwitch: document.querySelector(".view-switch"),
   forecastState: $("forecastState"),
   forecastCopy: $("forecastCopy"),
   forecastList: $("forecastList"),
@@ -42,6 +45,7 @@ const dom = {
   footerSeed: $("footerSeed"),
   boardHint: $("boardHint"),
   helpBtn: $("helpBtn"),
+  manualBtn: $("manualBtn"),
   helpOverlay: $("helpOverlay"),
   helpClose: $("helpClose"),
   helpDone: $("helpDone"),
@@ -61,7 +65,9 @@ const dom = {
 };
 
 const ctx = dom.canvas.getContext("2d");
+const edgeCtx = dom.edgeCanvas.getContext("2d");
 const difficultyButtons = [...document.querySelectorAll("[data-difficulty]")];
+const viewButtons = [...document.querySelectorAll("[data-view]")];
 const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 const ui = {
@@ -88,6 +94,12 @@ const ui = {
   effects: [],
   canvasWidth: 0,
   canvasHeight: 0,
+  edgeWidth: 0,
+  edgeHeight: 0,
+  hoverNode: null,
+  inspectNode: null,
+  view: "float",
+  floatLayout: null,
   lastResult: null,
   helpSeen: false,
 };
@@ -140,6 +152,77 @@ function updateNodeCenters() {
       y: rect.top - frameRect.top + rect.height / 2,
     };
   });
+  drawEdges();
+}
+
+function resizeEdgeCanvas() {
+  const rect = dom.boardFrame.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const width = Math.round(rect.width * dpr);
+  const height = Math.round(rect.height * dpr);
+  if (dom.edgeCanvas.width !== width || dom.edgeCanvas.height !== height) {
+    dom.edgeCanvas.width = width;
+    dom.edgeCanvas.height = height;
+  }
+  edgeCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ui.edgeWidth = rect.width;
+  ui.edgeHeight = rect.height;
+}
+
+function drawEdges() {
+  if (!edgeCtx) return;
+  resizeEdgeCanvas();
+  edgeCtx.clearRect(0, 0, ui.edgeWidth, ui.edgeHeight);
+  const mission = ui.mission;
+  if (!mission || ui.nodeCenters.length !== mission.nodes.length) return;
+
+  const activeNode = ui.hoverNode ?? ui.inspectNode;
+  const hasActive = Number.isInteger(activeNode);
+  const nodeWidth = ui.nodeEls[0]?.getBoundingClientRect().width ?? 0;
+  const trim = nodeWidth * 0.46;
+
+  edgeCtx.save();
+  edgeCtx.globalCompositeOperation = "lighter";
+  for (const edge of mission.edges) {
+    const from = ui.nodeCenters[edge.a];
+    const to = ui.nodeCenters[edge.b];
+    if (!from || !to) continue;
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const length = Math.hypot(dx, dy);
+    if (length <= trim * 2 + 1) continue;
+    const ux = dx / length;
+    const uy = dy / length;
+    const x1 = from.x + ux * trim;
+    const y1 = from.y + uy * trim;
+    const x2 = to.x - ux * trim;
+    const y2 = to.y - uy * trim;
+    const incident = hasActive && (edge.a === activeNode || edge.b === activeNode);
+
+    let alpha;
+    let width;
+    if (incident) {
+      alpha = 0.58;
+      width = 1.3;
+    } else if (hasActive) {
+      alpha = edge.kind === "grid" ? 0.035 : 0.02;
+      width = 0.6;
+    } else {
+      alpha = edge.kind === "grid" ? 0.18 : 0.12;
+      width = 0.82;
+    }
+
+    edgeCtx.beginPath();
+    edgeCtx.moveTo(x1, y1);
+    edgeCtx.lineTo(x2, y2);
+    edgeCtx.strokeStyle = colorWithAlpha("#73ecd0", alpha);
+    edgeCtx.lineWidth = width;
+    edgeCtx.shadowBlur = incident ? 5 : 0;
+    edgeCtx.shadowColor = incident ? "rgba(115, 236, 208, 0.5)" : "transparent";
+    edgeCtx.stroke();
+  }
+  edgeCtx.restore();
 }
 
 function resizeCanvas() {
@@ -184,6 +267,9 @@ function startNewMission(difficulty = ui.difficulty) {
   ui.currentAnimation = null;
   ui.activeCopyNumber = 0;
   ui.effects = [];
+  ui.hoverNode = null;
+  ui.inspectNode = null;
+  ui.floatLayout = null;
   ui.lastResult = null;
   closeModal(dom.helpOverlay, { restore: false });
   closeModal(dom.resultOverlay, { restore: false });
@@ -197,6 +283,11 @@ function startNewMission(difficulty = ui.difficulty) {
     "system",
     `Source <strong>${ui.mission.nodes[ui.mission.source].label}</strong> → sink <strong>${ui.mission.nodes[ui.mission.sink].label}</strong>. ${ui.mission.totalPackets} packets.`,
   );
+  const degrees = ui.mission.neighbors.map((list) => list.length);
+  addLog(
+    "system",
+    `Relay graph live: <strong>${ui.mission.edges.length} links</strong>, ${Math.min(...degrees)}–${Math.max(...degrees)} per node.`,
+  );
   addLog(
     "system",
     `Deck drawn: <strong>${ui.mission.cards.map((card) => card.name).join(", ")}</strong>.`,
@@ -206,17 +297,185 @@ function startNewMission(difficulty = ui.difficulty) {
   renderAll();
 }
 
+function getFloatLayout() {
+  if (!ui.floatLayout) ui.floatLayout = computeFloatingLayout(ui.mission);
+  return ui.floatLayout;
+}
+
+function positionForNode(index) {
+  if (ui.view === "float") {
+    const point = getFloatLayout()[index];
+    return { x: point.x * 100, y: point.y * 100 };
+  }
+  const node = ui.mission.nodes[index];
+  return {
+    x: ((node.index % ui.mission.size) + 0.5) / ui.mission.size * 100,
+    y: (Math.floor(node.index / ui.mission.size) + 0.5) / ui.mission.size * 100,
+  };
+}
+
 function setBoardGradient() {
-  const source = indexToRC(ui.mission.source);
-  const sink = indexToRC(ui.mission.sink);
-  const sourceX = ((source.col + 0.5) / ui.mission.size) * 100;
-  const sourceY = ((source.row + 0.5) / ui.mission.size) * 100;
-  const sinkX = ((sink.col + 0.5) / ui.mission.size) * 100;
-  const sinkY = ((sink.row + 0.5) / ui.mission.size) * 100;
-  dom.boardFrame.style.setProperty("--source-x", `${sourceX}%`);
-  dom.boardFrame.style.setProperty("--source-y", `${sourceY}%`);
-  dom.boardFrame.style.setProperty("--sink-x", `${sinkX}%`);
-  dom.boardFrame.style.setProperty("--sink-y", `${sinkY}%`);
+  const source = positionForNode(ui.mission.source);
+  const sink = positionForNode(ui.mission.sink);
+  dom.boardFrame.style.setProperty("--source-x", `${source.x}%`);
+  dom.boardFrame.style.setProperty("--source-y", `${source.y}%`);
+  dom.boardFrame.style.setProperty("--sink-x", `${sink.x}%`);
+  dom.boardFrame.style.setProperty("--sink-y", `${sink.y}%`);
+}
+
+function computeFloatingLayout(mission) {
+  const rng = seededRandom((mission.seed ^ 0x9e3779b9) >>> 0);
+  const count = mission.nodes.length;
+  const positions = Array.from({ length: count }, (_, index) => ({
+    x: 0.5,
+    y: 0.5,
+  }));
+  const pinned = new Map([
+    [mission.source, { x: 0.1, y: 0.5 }],
+    [mission.sink, { x: 0.9, y: 0.5 }],
+  ]);
+
+  for (const [index, point] of pinned) positions[index] = { ...point };
+  for (let index = 0; index < count; index += 1) {
+    if (pinned.has(index)) continue;
+    const angle = (index / count) * Math.PI * 2 + rng() * 0.45;
+    const radius = 0.16 + rng() * 0.29;
+    positions[index] = {
+      x: 0.5 + Math.cos(angle) * radius,
+      y: 0.5 + Math.sin(angle) * radius,
+    };
+  }
+
+  const k = Math.sqrt(1 / count) * 1.05;
+  const margin = 0.075;
+  let temperature = 0.075;
+
+  for (let iteration = 0; iteration < 430; iteration += 1) {
+    const fx = Array(count).fill(0);
+    const fy = Array(count).fill(0);
+
+    for (let a = 0; a < count; a += 1) {
+      for (let b = a + 1; b < count; b += 1) {
+        let dx = positions[b].x - positions[a].x;
+        let dy = positions[b].y - positions[a].y;
+        let distance = Math.hypot(dx, dy);
+        if (distance < 0.001) {
+          dx = (rng() - 0.5) * 0.01;
+          dy = (rng() - 0.5) * 0.01;
+          distance = Math.hypot(dx, dy) || 0.001;
+        }
+        const force = (k * k) / distance * 0.62;
+        const ux = dx / distance;
+        const uy = dy / distance;
+        fx[a] -= ux * force;
+        fy[a] -= uy * force;
+        fx[b] += ux * force;
+        fy[b] += uy * force;
+      }
+    }
+
+    for (const edge of mission.edges) {
+      const dx = positions[edge.b].x - positions[edge.a].x;
+      const dy = positions[edge.b].y - positions[edge.a].y;
+      const distance = Math.hypot(dx, dy) || 0.001;
+      const force = (distance * distance) / k * 0.82;
+      const ux = dx / distance;
+      const uy = dy / distance;
+      fx[edge.a] += ux * force;
+      fy[edge.a] += uy * force;
+      fx[edge.b] -= ux * force;
+      fy[edge.b] -= uy * force;
+    }
+
+    for (let index = 0; index < count; index += 1) {
+      if (pinned.has(index)) continue;
+      fx[index] += (0.5 - positions[index].x) * 0.018;
+      fy[index] += (0.5 - positions[index].y) * 0.018;
+      const force = Math.hypot(fx[index], fy[index]);
+      if (force > 0.00001) {
+        const step = Math.min(force, temperature);
+        positions[index].x += (fx[index] / force) * step;
+        positions[index].y += (fy[index] / force) * step;
+      }
+      positions[index].x = Math.min(1 - margin, Math.max(margin, positions[index].x));
+      positions[index].y = Math.min(1 - margin, Math.max(margin, positions[index].y));
+    }
+
+    temperature *= 0.985;
+  }
+
+  // Hard collision pass. The floating view needs breathing room for circular
+  // node pods and for edge lines to stay readable at every viewport size.
+  const minDistance = 0.14;
+  for (let pass = 0; pass < 90; pass += 1) {
+    for (let a = 0; a < count; a += 1) {
+      for (let b = a + 1; b < count; b += 1) {
+        const dx = positions[b].x - positions[a].x;
+        const dy = positions[b].y - positions[a].y;
+        const distance = Math.hypot(dx, dy);
+        if (distance >= minDistance) continue;
+        const safeDistance = distance || 0.001;
+        const overlap = (minDistance - safeDistance) / 2;
+        const ux = (dx || 0.001) / safeDistance;
+        const uy = (dy || 0.001) / safeDistance;
+        if (!pinned.has(a)) {
+          positions[a].x -= ux * overlap;
+          positions[a].y -= uy * overlap;
+        }
+        if (!pinned.has(b)) {
+          positions[b].x += ux * overlap;
+          positions[b].y += uy * overlap;
+        }
+      }
+    }
+    for (let index = 0; index < count; index += 1) {
+      if (pinned.has(index)) continue;
+      positions[index].x = Math.min(1 - margin, Math.max(margin, positions[index].x));
+      positions[index].y = Math.min(1 - margin, Math.max(margin, positions[index].y));
+    }
+  }
+
+  return positions;
+}
+
+function syncViewButtons() {
+  for (const button of viewButtons) {
+    button.setAttribute("aria-pressed", String(button.dataset.view === ui.view));
+  }
+}
+
+function applyBoardView() {
+  const floating = ui.view === "float";
+  dom.board.classList.toggle("floating", floating);
+  dom.boardFrame.classList.toggle("floating-view", floating);
+  if (floating) {
+    const layout = getFloatLayout();
+    for (const [index, el] of ui.nodeEls.entries()) {
+      el.style.left = `${layout[index].x * 100}%`;
+      el.style.top = `${layout[index].y * 100}%`;
+    }
+  } else {
+    for (const el of ui.nodeEls) {
+      el.style.removeProperty("left");
+      el.style.removeProperty("top");
+    }
+  }
+  syncViewButtons();
+  setBoardGradient();
+  window.requestAnimationFrame(updateNodeCenters);
+}
+
+function setView(view) {
+  if (ui.phase === "running") {
+    toast("The view is locked while a transmission is in flight.", { warn: true });
+    return;
+  }
+  if (view !== "grid" && view !== "float") return;
+  if (ui.view === view) return;
+  ui.view = view;
+  applyBoardView();
+  addLog("system", `Board view set to <strong>${view === "float" ? "floating graph" : "grid"}</strong>.`);
+  toast(view === "float" ? "Floating graph view." : "Grid view.");
 }
 
 function renderAll() {
@@ -252,7 +511,8 @@ function renderMissionMeta() {
 }
 
 function nodeAriaLabel(node) {
-  const parts = [`Node ${node.label}`];
+  const links = ui.mission?.neighbors[node.index]?.length ?? 0;
+  const parts = [`Node ${node.label}`, `${links} linked relays`];
   if (node.isSource) parts.push("source endpoint");
   else if (node.isSink) parts.push("sink endpoint");
   else parts.push(`capacity ${node.capacity} packets`);
@@ -324,6 +584,7 @@ function nodeMarkup(node) {
 function renderBoard() {
   const mission = ui.mission;
   if (!mission) return;
+  ui.hoverNode = null;
   dom.board.innerHTML = mission.nodes.map(nodeMarkup).join("");
   ui.nodeEls = [...dom.board.querySelectorAll(".node")];
 
@@ -331,7 +592,7 @@ function renderBoard() {
   // easier to keep in one place than injecting them into every node template.
   if (ui.forecastData) applyForecastHeat();
   renderBoardModeClasses();
-  window.requestAnimationFrame(updateNodeCenters);
+  applyBoardView();
 }
 
 function renderBoardModeClasses() {
@@ -410,7 +671,7 @@ function renderForecast() {
   if (!ui.forecastData) {
     dom.forecastState.textContent = "IDLE";
     dom.forecastCopy.textContent =
-      "Sweep the grid to estimate where packets gather. Forecast routes are approximate.";
+      "Sweep the relay graph to estimate where packets gather. Forecast routes are approximate.";
     dom.forecastList.innerHTML = `<div class="forecast-empty">NO SWEEP ON FILE</div>`;
     dom.forecastBtn.setAttribute("aria-pressed", "false");
     return;
@@ -442,7 +703,7 @@ function renderForecast() {
       </div>`,
       )
       .join("")}
-    <div class="forecast-foot">320 simulated packets / shortest-path bias factored.</div>`;
+    <div class="forecast-foot">320 simulated packets / relay graph bias factored.</div>`;
 }
 
 function renderActions() {
@@ -455,18 +716,21 @@ function renderActions() {
     dom.forecastBtn.disabled = false;
     dom.forecastBtn.hidden = false;
     dom.skipBtn.hidden = true;
+    dom.viewSwitch.hidden = false;
   } else if (ui.phase === "running") {
     dom.sendBtn.disabled = true;
     dom.sendLabel.textContent = "TRANSMISSION IN FLIGHT";
     dom.clearBtn.disabled = true;
     dom.forecastBtn.hidden = true;
     dom.skipBtn.hidden = false;
+    dom.viewSwitch.hidden = true;
   } else {
     dom.sendBtn.disabled = false;
     dom.sendLabel.textContent = "RUN NEW OPERATION";
     dom.clearBtn.disabled = true;
     dom.forecastBtn.hidden = true;
     dom.skipBtn.hidden = true;
+    dom.viewSwitch.hidden = false;
   }
   dom.clearBtn.disabled = ui.phase !== "setup" || mission.deployedCount === 0;
 }
@@ -479,17 +743,17 @@ function renderStatus() {
   if (ui.phase === "setup") {
     dom.stateEyebrow.textContent = "SETUP PHASE";
     dom.stateTitle.textContent = "Deploy your taps";
-    dom.boardHint.textContent = "Top-right number is capacity per copy. Routes favor cells nearer the sink.";
+    dom.boardHint.textContent = "Relays link to 3–7 nodes. Top-right is capacity. Hover or tap a relay to trace its links.";
     dom.logDot.classList.remove("active");
   } else if (ui.phase === "running") {
     dom.stateEyebrow.textContent = `TRANSMISSION ${pad2(ui.activeCopyNumber)} / ${pad2(mission.copies)}`;
     dom.stateTitle.textContent = "Message in flight";
-    dom.boardHint.textContent = "Live load is routed / capacity. Nodes over capacity go dark next copy.";
+    dom.boardHint.textContent = "Live load is routed / capacity. Hover or tap a relay to trace its links.";
     dom.logDot.classList.add("active");
   } else {
     dom.stateEyebrow.textContent = "OPERATION CLOSED";
     dom.stateTitle.textContent = "Trace complete";
-    dom.boardHint.textContent = "Final copy shown. Overloaded relays are marked LIMIT; offline relays are dark.";
+    dom.boardHint.textContent = "Final copy shown. Hover or tap a relay to trace its links.";
     dom.logDot.classList.remove("active");
   }
   dom.copyCounter.textContent =
@@ -559,6 +823,7 @@ function selectCard(cardIndex) {
     ui.selectedCard = null;
   } else {
     ui.selectedCard = cardIndex;
+    ui.inspectNode = null;
     if (window.matchMedia("(max-width: 800px)").matches) {
       dom.boardFrame.scrollIntoView({
         behavior: reducedMotionQuery.matches ? "auto" : "smooth",
@@ -571,21 +836,49 @@ function selectCard(cardIndex) {
   renderActions();
 }
 
-function handleNodeClick(nodeIndex) {
-  if (ui.phase !== "setup") {
-    if (ui.phase === "complete") toast("Operation closed. Start a new operation to play again.");
+function inspectRelay(nodeIndex) {
+  const mission = ui.mission;
+  const node = mission.nodes[nodeIndex];
+  if (!node) return;
+  ui.inspectNode = ui.inspectNode === nodeIndex ? null : nodeIndex;
+  ui.hoverNode = null;
+  drawEdges();
+
+  if (ui.inspectNode === null) {
+    toast("Link highlight cleared.");
     return;
   }
+
+  const links = mission.neighbors[nodeIndex].length;
+  const role = node.isSource ? "source" : node.isSink ? "sink" : `capacity ${node.capacity}`;
+  const load = ui.liveUsage[nodeIndex] ?? 0;
+  const state =
+    ui.phase === "running" || ui.phase === "complete"
+      ? `load ${load}/${Number.isFinite(node.capacity) ? node.capacity : "∞"}`
+      : node.offlineTurns > 0
+        ? "offline"
+        : "online";
+  const listener = node.listener
+    ? ` · ${node.listener.name} ${Math.round(node.listener.p * 100)}%`
+    : "";
+  toast(`${node.label} · ${links} linked relays · ${role} · ${state}${listener}.`);
+}
+
+function handleNodeClick(nodeIndex) {
   const mission = ui.mission;
   const node = mission.nodes[nodeIndex];
   if (!node) return;
 
-  if (node.isSource || node.isSink) {
-    toast("Source and sink endpoints cannot host a listener.", { warn: true });
+  if (ui.phase !== "setup") {
+    inspectRelay(nodeIndex);
     return;
   }
 
   if (ui.selectedCard !== null) {
+    if (node.isSource || node.isSink) {
+      toast("Source and sink endpoints cannot host a listener.", { warn: true });
+      return;
+    }
     const card = mission.cards[ui.selectedCard];
     if (node.listener) {
       toast(`${node.label} already hosts ${node.listener.name}. Recall it first.`, { warn: true });
@@ -597,6 +890,7 @@ function handleNodeClick(nodeIndex) {
       return;
     }
     ui.selectedCard = null;
+    ui.inspectNode = null;
     addLog("system", `${card.name} deployed at <strong>${node.label}</strong>.`);
     toast(`${card.name} deployed to ${node.label}.`);
     renderBoard();
@@ -609,6 +903,7 @@ function handleNodeClick(nodeIndex) {
     const card = node.listener;
     mission.recallCard(card.cardIndex);
     ui.selectedCard = card.cardIndex;
+    ui.inspectNode = null;
     addLog("system", `${card.name} recalled from <strong>${node.label}</strong>.`);
     toast(`${card.name} recalled. Choose a new node.`);
     renderBoard();
@@ -617,13 +912,14 @@ function handleNodeClick(nodeIndex) {
     return;
   }
 
-  toast("Select a listener card first.");
+  inspectRelay(nodeIndex);
 }
 
 function clearDeployment() {
   if (ui.phase !== "setup") return;
   ui.mission.clearDeployment();
   ui.selectedCard = null;
+  ui.inspectNode = null;
   renderBoard();
   renderCards();
   renderActions();
@@ -646,6 +942,8 @@ async function beginTransmission() {
   ui.generation += 1;
   const runId = ui.generation;
   ui.selectedCard = null;
+  ui.inspectNode = null;
+  ui.hoverNode = null;
   ui.forecastOn = false;
   ui.forecastData = null;
   dom.boardFrame.classList.remove("forecasting");
@@ -1248,6 +1546,42 @@ function wireEvents() {
     handleNodeClick(Number(button.dataset.node));
   });
 
+  dom.board.addEventListener("pointerover", (event) => {
+    const node = event.target.closest?.("[data-node]");
+    if (!node) return;
+    const index = Number(node.dataset.node);
+    if (ui.hoverNode === index) return;
+    ui.hoverNode = index;
+    drawEdges();
+  });
+
+  dom.board.addEventListener("pointerout", (event) => {
+    const node = event.target.closest?.("[data-node]");
+    if (!node) return;
+    if (event.relatedTarget instanceof Node && node.contains(event.relatedTarget)) return;
+    if (ui.hoverNode === null) return;
+    ui.hoverNode = null;
+    drawEdges();
+  });
+
+  dom.board.addEventListener("focusin", (event) => {
+    const node = event.target.closest?.("[data-node]");
+    if (!node) return;
+    const index = Number(node.dataset.node);
+    if (ui.hoverNode === index) return;
+    ui.hoverNode = index;
+    drawEdges();
+  });
+
+  dom.board.addEventListener("focusout", (event) => {
+    const node = event.target.closest?.("[data-node]");
+    if (!node) return;
+    if (event.relatedTarget instanceof Node && node.contains(event.relatedTarget)) return;
+    if (ui.hoverNode === null) return;
+    ui.hoverNode = null;
+    drawEdges();
+  });
+
   dom.board.addEventListener("keydown", (event) => {
     const button = event.target.closest("[data-node]");
     if (!button) return;
@@ -1275,6 +1609,10 @@ function wireEvents() {
     button.addEventListener("click", () => changeDifficulty(button.dataset.difficulty));
   }
 
+  for (const button of viewButtons) {
+    button.addEventListener("click", () => setView(button.dataset.view));
+  }
+
   dom.newBtn.addEventListener("click", () => {
     if (ui.phase === "running") {
       toast("You cannot abandon a live transmission. Skip the copy first.", { warn: true });
@@ -1285,6 +1623,7 @@ function wireEvents() {
   });
 
   dom.helpBtn.addEventListener("click", openHelp);
+  dom.manualBtn.addEventListener("click", openHelp);
   dom.helpClose.addEventListener("click", closeHelp);
   dom.helpDone.addEventListener("click", closeHelp);
   dom.reviewBtn.addEventListener("click", () => closeModal(dom.resultOverlay));
