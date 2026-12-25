@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#071017">
   <title>Ghostroute</title>
-  <meta name="description" content="A network interception game. Deploy malware listeners across a 6×6 relay graph and recover every packet of a moving message.">
+  <meta name="description" content="A network interception game. Deploy a difficulty-scaled deck of malware listeners across a 6×6 relay graph and recover every packet of a moving message.">
   <meta name="claude:viewport-fit-sides" content="cover">
-  <meta name="claude:search" content="Ghostroute is a playable network interception game. Place four probability-based malware listeners on a six by six relay graph whose nodes link to three to seven others, then watch packets route toward a sink across one to five transmissions. The map can be viewed as a floating force-directed graph or a grid, with a visible how-to-play field manual. Recover every unique packet to decrypt the message; overloaded relay nodes go offline for a copy. It looks like a signal-intelligence console with a live packet map, listener cards, route forecast, and transmission log.">
+  <meta name="claude:search" content="Ghostroute is a playable network interception game. Place a difficulty-scaled deck of probability-based malware listeners on a six by six relay graph whose nodes link to three to seven others, then watch packets route toward a sink across one to five transmissions. The map can be viewed as a floating force-directed graph or a grid, with a visible how-to-play field manual. Recover every unique packet to decrypt the message; overloaded relay nodes go offline for one to five copies. It looks like a signal-intelligence console with a live packet map, listener cards, route forecast, and transmission log.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -39,13 +39,13 @@
 
       <div class="topbar-actions">
         <div class="difficulty-switch" role="group" aria-label="Transmission difficulty">
-          <button type="button" data-difficulty="easy" title="Five transmissions">
+          <button type="button" data-difficulty="easy" title="Easy: 5 transmissions, 4 listeners" aria-label="Easy: 5 transmissions, 4 listeners">
             <span>EASY</span><b>5</b>
           </button>
-          <button type="button" data-difficulty="standard" title="Three transmissions" aria-pressed="true">
+          <button type="button" data-difficulty="standard" title="Standard: 3 transmissions, 5 listeners" aria-label="Standard: 3 transmissions, 5 listeners" aria-pressed="true">
             <span>STD</span><b>3</b>
           </button>
-          <button type="button" data-difficulty="hard" title="One transmission">
+          <button type="button" data-difficulty="hard" title="Hard: 1 transmission, 6 listeners" aria-label="Hard: 1 transmission, 6 listeners">
             <span>HARD</span><b>1</b>
           </button>
         </div>
@@ -129,7 +129,7 @@
             <span><i class="legend-listener"></i>Listener</span>
             <span><i class="legend-offline"></i>Offline</span>
           </div>
-          <p class="board-hint" id="boardHint">Relays link to 3–7 nodes. Top-right is capacity per copy; routes favor relays nearer the sink.</p>
+          <p class="board-hint" id="boardHint">Relays link to 3–7 nodes. Capacity is top-right; overloads go dark for 1–5 copies.</p>
         </div>
       </section>
 
@@ -168,12 +168,12 @@
             <button type="button" class="text-button" id="manualBtn">FULL BRIEF</button>
           </div>
           <ol class="quick-steps">
-            <li><span>01</span><p><strong>Place four taps.</strong> Pick a listener card, then a relay. The source and sink cannot host malware.</p></li>
+            <li><span>01</span><p><strong>Place your taps.</strong> Pick a listener card, then a relay. Easy draws four, Standard five, Hard six. The source and sink cannot host malware.</p></li>
             <li><span>02</span><p><strong>Follow the links.</strong> Packets hop across the relay graph, biased toward nodes closer to the sink.</p></li>
             <li><span>03</span><p><strong>Roll for a catch.</strong> Each packet reaching a listener rolls that card’s chance. Duplicate catches do not count.</p></li>
-            <li><span>04</span><p><strong>Recover the message.</strong> Start the transfer and catch every unique packet. Overloaded relays go offline for one copy.</p></li>
+            <li><span>04</span><p><strong>Recover the message.</strong> Start the transfer and catch every unique packet. Overloaded relays go offline for 1–5 copies.</p></li>
           </ol>
-          <p class="manual-note">Forecast reveals busy relays. GRID / FLOAT changes the map view. Hover or tap a relay to trace its links.</p>
+          <p class="manual-note">Forecast reveals busy relays. GRID / FLOAT changes the map view. Hover or tap a relay to trace its links. Offline counters show copies remaining.</p>
         </section>
       </aside>
 
@@ -243,11 +243,11 @@
         <button type="button" class="modal-close" id="helpClose" aria-label="Close field manual">×</button>
       </div>
       <h2 id="helpTitle">Intercept the courier.</h2>
-      <p class="help-lede">The source splits a message into 10–30 packets and sends it across a 6×6 relay graph. Every node links to 3–7 others. You get four malware listeners and up to five chances to catch every packet.</p>
+      <p class="help-lede">The source splits a message into 20–50 packets and sends it across a 6×6 relay graph. Every node links to 3–7 others. You get four to six malware listeners, depending on difficulty, and up to five chances to catch every packet.</p>
       <ol class="help-steps">
         <li>
           <span class="step-number">01</span>
-          <div><strong>Deploy four listeners</strong><p>Pick a card, then place it on any node except the source or sink. One listener per node. You can recall a listener until the transfer begins.</p></div>
+          <div><strong>Deploy your listeners</strong><p>Pick a card, then place it on any node except the source or sink. Easy draws four cards, Standard draws five, and Hard draws six. One listener per node; you can recall a listener until the transfer begins.</p></div>
         </li>
         <li>
           <span class="step-number">02</span>
@@ -259,7 +259,7 @@
         </li>
         <li>
           <span class="step-number">04</span>
-          <div><strong>Watch node load</strong><p>Each node can route its capacity during a copy. If it exceeds capacity, it goes offline for the following copy. Offline nodes route nothing and catch nothing.</p></div>
+          <div><strong>Watch node load</strong><p>Each node can route its capacity during a copy. If it exceeds capacity, it rolls a 1–5 copy blackout. Offline nodes route nothing and catch nothing.</p></div>
         </li>
       </ol>
       <p class="help-footnote">Easy sends the message five times. Standard sends it three. Hard sends it once. Recover every unique packet to reconstruct the message.</p>

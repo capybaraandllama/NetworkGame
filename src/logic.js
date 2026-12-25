@@ -6,22 +6,25 @@ export const DIFFICULTIES = {
     id: "easy",
     label: "EASY",
     copies: 5,
+    listeners: 4,
     tagline: "Five transmissions",
-    detail: "The message is sent five times. More chances to catch every packet.",
+    detail: "Five transmissions and four listeners. More chances to catch every packet.",
   },
   standard: {
     id: "standard",
     label: "STANDARD",
     copies: 3,
+    listeners: 5,
     tagline: "Three transmissions",
-    detail: "The message is sent three times. A balanced interception window.",
+    detail: "Three transmissions and five listeners. A balanced interception window.",
   },
   hard: {
     id: "hard",
     label: "HARD",
     copies: 1,
+    listeners: 6,
     tagline: "One transmission",
-    detail: "One copy only. Every packet you miss is gone.",
+    detail: "One transmission and six listeners. Every packet you miss is gone.",
   },
 };
 
@@ -298,6 +301,15 @@ function chooseEndpoints(rng, size, neighbors) {
   return { source, sink };
 }
 
+function offlineTurnsFor(rng) {
+  const roll = rng();
+  if (roll < 0.38) return 1;
+  if (roll < 0.68) return 2;
+  if (roll < 0.86) return 3;
+  if (roll < 0.96) return 4;
+  return 5;
+}
+
 function drawListeners(rng, count) {
   return shuffle(rng, LISTENER_DECK)
     .slice(0, count)
@@ -337,7 +349,7 @@ export class Mission {
     const { source, sink } = chooseEndpoints(this.rng, this.size, this.neighbors);
     this.source = source;
     this.sink = sink;
-    this.totalPackets = randInt(this.rng, 10, 30);
+    this.totalPackets = randInt(this.rng, 20, 50);
     this.payload = Array.from({ length: this.totalPackets }, () =>
       randInt(this.rng, 0, 255).toString(16).padStart(2, "0").toUpperCase(),
     );
@@ -347,7 +359,7 @@ export class Mission {
       return {
         index,
         label: nodeLabel(index, this.size),
-        capacity: isEndpoint ? Infinity : randInt(this.rng, 5, 9),
+        capacity: isEndpoint ? Infinity : randInt(this.rng, 4, 7),
         usage: 0,
         offlineTurns: 0,
         online: true,
@@ -357,7 +369,13 @@ export class Mission {
       };
     });
 
-    this.cards = drawListeners(this.rng, 4);
+    const maxListeners = Math.max(
+      4,
+      ...Object.values(DIFFICULTIES).map((entry) => entry.listeners ?? 4),
+    );
+    this.deckCards = drawListeners(this.rng, maxListeners);
+    this.listenerCount = options.listeners ?? DIFFICULTIES[difficulty].listeners ?? 4;
+    this.cards = this.deckCards.slice(0, this.listenerCount);
     this.captured = new Set();
     this.catches = 0;
     this.duplicates = 0;
@@ -421,6 +439,19 @@ export class Mission {
     }
   }
 
+  setListenerCount(count) {
+    const next = Math.max(1, Math.min(this.deckCards.length, count));
+    for (const card of this.cards.slice(next)) {
+      if (card.placedAt !== null) {
+        this.nodes[card.placedAt].listener = null;
+        card.placedAt = null;
+      }
+    }
+    this.listenerCount = next;
+    this.cards = this.deckCards.slice(0, next);
+    return next;
+  }
+
   begin() {
     if (this.phase !== "setup" || !this.allDeployed) return false;
     this.phase = "running";
@@ -439,7 +470,7 @@ export class Mission {
       .map((node) => node.index);
 
     const localUsage = Array(this.nodes.length).fill(0);
-    const overloaded = new Set();
+    const overloaded = new Map();
     const overloads = [];
     const visits = [];
     const packets = [];
@@ -472,10 +503,20 @@ export class Mission {
       if (overloaded.has(nodeIndex)) continue;
       const capacity = this.nodes[nodeIndex].capacity;
       if (Number.isFinite(capacity) && localUsage[nodeIndex] > capacity) {
-        overloaded.add(nodeIndex);
-        overloads.push({ time: visit.time, nodeIndex });
+        overloaded.set(nodeIndex, visit.time);
       }
     }
+
+    // The overload timestamp is the first packet over capacity; final usage is
+    // retained for the log. The blackout duration is rolled separately when the
+    // copy resolves.
+    for (const [nodeIndex, firstTime] of overloaded.entries()) {
+      const capacity = this.nodes[nodeIndex].capacity;
+      const usage = localUsage[nodeIndex];
+      const turns = offlineTurnsFor(this.rng);
+      overloads.push({ time: firstTime, nodeIndex, turns, usage, capacity });
+    }
+    overloads.sort((a, b) => a.time - b.time);
 
     const rolled = new Set();
 
@@ -510,8 +551,6 @@ export class Mission {
       });
     }
 
-    overloads.sort((a, b) => a.time - b.time);
-
     return {
       copyNumber,
       packets,
@@ -521,7 +560,7 @@ export class Mission {
       online,
       offlineAtStart,
       localUsage,
-      nextOffline: [...overloaded],
+      nextOffline: overloads.map((entry) => ({ nodeIndex: entry.nodeIndex, turns: entry.turns })),
       newCaptureIds: [...newCaptureIds],
       lostCount: packets.filter((packet) => packet.lost).length,
       durationMs: durationMs + 320,
@@ -538,7 +577,7 @@ export class Mission {
     this.duplicates += plan.catches.filter((event) => !event.isNew).length;
     this.overloadCount += plan.overloads.length;
 
-    const nextOffline = new Set(plan.nextOffline);
+    const nextOffline = new Map(plan.nextOffline.map((entry) => [entry.nodeIndex, entry.turns]));
     for (const node of this.nodes) {
       if (node.isSource || node.isSink) {
         node.offlineTurns = 0;
@@ -546,7 +585,7 @@ export class Mission {
         continue;
       }
       if (nextOffline.has(node.index)) {
-        node.offlineTurns = 1;
+        node.offlineTurns = nextOffline.get(node.index);
       } else if (node.offlineTurns > 0) {
         node.offlineTurns -= 1;
       }

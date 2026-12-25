@@ -520,7 +520,9 @@ function nodeAriaLabel(node) {
     parts.push(`${node.listener.name} listener at ${Math.round(node.listener.p * 100)} percent`);
   }
   if (ui.phase === "setup" && node.listener) parts.push("tap to recall");
-  if (node.offlineTurns > 0) parts.push("offline");
+  if (node.offlineTurns > 0) {
+    parts.push(`offline for ${node.offlineTurns} more cop${node.offlineTurns === 1 ? "y" : "ies"}`);
+  }
   return parts.join(", ");
 }
 
@@ -636,7 +638,7 @@ function renderCards() {
       const card = mission.cards[ui.selectedCard];
       dom.deckHint.textContent = `Choose a node for ${card.name}. Source and sink are off-limits.`;
     } else if (mission.allDeployed) {
-      dom.deckHint.textContent = "All four taps are in place. Start the transfer, or tap a card to redeploy it.";
+      dom.deckHint.textContent = `All ${mission.cards.length} taps are in place. Start the transfer, or tap a card to redeploy it.`;
     } else {
       dom.deckHint.textContent = "Select a card, then choose a node. Tap a placed listener to recall it.";
     }
@@ -743,17 +745,17 @@ function renderStatus() {
   if (ui.phase === "setup") {
     dom.stateEyebrow.textContent = "SETUP PHASE";
     dom.stateTitle.textContent = "Deploy your taps";
-    dom.boardHint.textContent = "Relays link to 3–7 nodes. Top-right is capacity. Hover or tap a relay to trace its links.";
+    dom.boardHint.textContent = "Relays link to 3–7 nodes. Top-right is capacity. Overloads go dark for 1–5 copies.";
     dom.logDot.classList.remove("active");
   } else if (ui.phase === "running") {
     dom.stateEyebrow.textContent = `TRANSMISSION ${pad2(ui.activeCopyNumber)} / ${pad2(mission.copies)}`;
     dom.stateTitle.textContent = "Message in flight";
-    dom.boardHint.textContent = "Live load is routed / capacity. Hover or tap a relay to trace its links.";
+    dom.boardHint.textContent = "Live load is routed / capacity. Overloads go dark for 1–5 copies.";
     dom.logDot.classList.add("active");
   } else {
     dom.stateEyebrow.textContent = "OPERATION CLOSED";
     dom.stateTitle.textContent = "Trace complete";
-    dom.boardHint.textContent = "Final copy shown. Hover or tap a relay to trace its links.";
+    dom.boardHint.textContent = "Final copy shown. Overloaded relays were offline for 1–5 copies.";
     dom.logDot.classList.remove("active");
   }
   dom.copyCounter.textContent =
@@ -853,10 +855,10 @@ function inspectRelay(nodeIndex) {
   const role = node.isSource ? "source" : node.isSink ? "sink" : `capacity ${node.capacity}`;
   const load = ui.liveUsage[nodeIndex] ?? 0;
   const state =
-    ui.phase === "running" || ui.phase === "complete"
-      ? `load ${load}/${Number.isFinite(node.capacity) ? node.capacity : "∞"}`
-      : node.offlineTurns > 0
-        ? "offline"
+    node.offlineTurns > 0
+      ? `offline ${node.offlineTurns} more cop${node.offlineTurns === 1 ? "y" : "ies"}`
+      : ui.phase === "running" || ui.phase === "complete"
+        ? `load ${load}/${Number.isFinite(node.capacity) ? node.capacity : "∞"}`
         : "online";
   const listener = node.listener
     ? ` · ${node.listener.name} ${Math.round(node.listener.p * 100)}%`
@@ -933,7 +935,7 @@ async function beginTransmission() {
   const mission = ui.mission;
   if (ui.phase !== "setup") return;
   if (!mission.allDeployed) {
-    toast("Deploy all four listeners before starting the transfer.", { warn: true });
+    toast(`Deploy all ${mission.cards.length} listeners before starting the transfer.`, { warn: true });
     return;
   }
   if (!mission.begin()) return;
@@ -1069,6 +1071,12 @@ function prepareCopyUI(plan) {
 
     const cap = el.querySelector("[data-cap]");
     if (cap) cap.textContent = online ? node.capacity : "OFF";
+    const offlineFlag = el.querySelector(".offline-flag");
+    if (offlineFlag) {
+      offlineFlag.textContent = online ? "OFFLINE" : `OFF ${node.offlineTurns}`;
+    }
+    const overloadFlag = el.querySelector(".overload-flag");
+    if (overloadFlag) overloadFlag.textContent = "LIMIT";
     const load = el.querySelector("[data-load]");
     if (load) {
       load.style.width = "0%";
@@ -1089,7 +1097,12 @@ function prepareCopyUI(plan) {
     `COPY ${plan.copyNumber} launched · ${mission.totalPackets} packets · ${plan.lostCount} lost route${plan.lostCount === 1 ? "" : "s"}.`,
   );
   if (plan.offlineAtStart.length) {
-    const labels = plan.offlineAtStart.map((index) => mission.nodes[index].label).join(", ");
+    const labels = plan.offlineAtStart
+      .map((index) => {
+        const node = mission.nodes[index];
+        return `${node.label} (${node.offlineTurns}T)`;
+      })
+      .join(", ");
     addLog("overload", `Offline this copy: <strong>${labels}</strong>.`);
   }
   updateNodeCenters();
@@ -1254,7 +1267,9 @@ function handleOverload(overload, time) {
   if (el) {
     el.classList.add("overloaded");
     const cap = el.querySelector("[data-cap]");
-    if (cap) cap.textContent = `${ui.liveUsage[overload.nodeIndex]}/${node.capacity}`;
+    if (cap) cap.textContent = `${overload.usage}/${node.capacity}`;
+    const overloadFlag = el.querySelector(".overload-flag");
+    if (overloadFlag) overloadFlag.textContent = `DOWN ${overload.turns}`;
   }
   if (center) {
     ui.effects.push({
@@ -1268,7 +1283,7 @@ function handleOverload(overload, time) {
   }
   addLog(
     "overload",
-    `<strong>${node.label}</strong> exceeded capacity. Offline next copy.`,
+    `<strong>${node.label}</strong> overloaded at ${overload.usage}/${node.capacity}. Offline for ${overload.turns} cop${overload.turns === 1 ? "y" : "ies"}.`,
   );
 }
 
@@ -1491,7 +1506,7 @@ function showResults() {
   dom.payloadVerdict.textContent =
     coverage >= 1
       ? "Payload reconstructed. The courier channel is fully exposed."
-      : `Recovered fragments are incomplete. ${missing} packet${missing === 1 ? "" : "s"} never crossed an active tap.`;
+      : `Recovered fragments are incomplete. ${missing} packet${missing === 1 ? "" : "s"} were lost or never crossed an active tap.`;
   dom.payloadVerdict.classList.toggle("decrypted", coverage >= 1);
 
   openModal(dom.resultOverlay);
@@ -1513,14 +1528,21 @@ function changeDifficulty(next) {
   ui.difficulty = next;
   ui.mission.difficulty = next;
   ui.mission.copies = DIFFICULTIES[next].copies;
+  const listenerCount = ui.mission.setListenerCount(DIFFICULTIES[next].listeners);
+  if (ui.selectedCard !== null && ui.selectedCard >= listenerCount) {
+    ui.selectedCard = null;
+  }
   setDifficultyUI();
+  renderBoard();
+  renderCards();
+  renderActions();
   renderMissionMeta();
   renderStatus();
   addLog(
     "system",
-    `Transmission window set to <strong>${DIFFICULTIES[next].label}</strong> · ${ui.mission.copies} cop${ui.mission.copies === 1 ? "y" : "ies"}.`,
+    `Window set to <strong>${DIFFICULTIES[next].label}</strong> · ${ui.mission.copies} transmission${ui.mission.copies === 1 ? "" : "s"} · ${listenerCount} listeners.`,
   );
-  toast(`${DIFFICULTIES[next].label}: message will be sent ${ui.mission.copies} time${ui.mission.copies === 1 ? "" : "s"}.`);
+  toast(`${DIFFICULTIES[next].label}: ${ui.mission.copies} transmission${ui.mission.copies === 1 ? "" : "s"} · ${listenerCount} listeners.`);
 }
 
 function handleSend() {
